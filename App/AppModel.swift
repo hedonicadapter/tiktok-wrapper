@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
     }
     @Published var dragOffset: CGFloat = 0      // live finger translation while dragging card
     @Published var dismissUp = true             // direction the card leaves in
+    @Published var pageAtEnd = true             // bridged web card on its last item (or not reported)
     @Published var popup: PopupWindow?          // window.open target (OAuth sign-in)
     @Published var lastLog: String = ""
     @Published var currentURL: String = ""
@@ -135,6 +136,7 @@ final class AppModel: ObservableObject {
         if let data = try? JSONEncoder().encode(s) { defaults.set(data, forKey: pendingKey) }
         card = s
         dragOffset = 0
+        pageAtEnd = true
         phase = .armed
         applyScrollLock()
     }
@@ -144,6 +146,7 @@ final class AppModel: ObservableObject {
         guard phase == .armed else { return }
         pauseFeed()
         dragOffset = 0
+        pageAtEnd = true    // page (re)loads from its first item
         phase = .shown
     }
 

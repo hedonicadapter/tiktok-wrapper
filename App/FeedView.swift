@@ -33,13 +33,15 @@ struct FeedView: View {
 
                 // The card. Lives in the same ZStack, slides vertically like a feed item.
                 if let card = model.card, model.phase != .hidden {
-                    FeedCard(card: card, phase: model.phase) { result in
-                        model.cardCompleted(result)
-                    }
+                    // Bridged web page owns its swipes and reports drags past its edges instead.
+                    FeedCard(card: card, phase: model.phase, pageAtEnd: model.pageAtEnd,
+                             onComplete: { model.cardCompleted($0) },
+                             onPage: { handlePage($0, height: h) })
                     .frame(width: geo.size.width, height: h)
                     .offset(y: cardOffset(height: h))
-                    .gesture(dismissDrag(height: h), including: isCompleted ? .all : .subviews)
-                    .simultaneousGesture(backDrag(height: h), including: model.phase == .shown ? .all : .none)
+                    .gesture(dismissDrag(height: h), including: isCompleted && !card.bridged ? .all : .subviews)
+                    .simultaneousGesture(backDrag(height: h),
+                                         including: model.phase == .shown && !card.bridged ? .all : .none)
                     .transition(.identity)
                     .zIndex(1)
                 }
@@ -113,6 +115,36 @@ struct FeedView: View {
                     if commit { model.dismissCard(up: up) } else { model.dragOffset = 0 }
                 }
             }
+    }
+
+    /// Bridged web card: the page swipes through its own items and, past its first or last one,
+    /// hands the drag over here. Same outcomes as the native drags: unanswered card only goes
+    /// back (postpone); unlocked card leaves either way.
+    private func handlePage(_ e: PageEvent, height h: CGFloat) {
+        switch e {
+        case let .state(index, count):
+            model.pageAtEnd = count <= 0 || index >= count - 1
+        case let .edgeDrag(dy):
+            model.dragOffset = pageOffset(dy)
+        case let .edgeRelease(dy, vy):
+            let d = pageOffset(dy)
+            let flick = d != 0 && vy * Double(d) > 0 && abs(vy) > 900
+            let commit = d != 0 && (abs(d) > h * 0.2 || flick)
+            withAnimation(.spring(duration: 0.35, bounce: 0)) {
+                if !commit { model.dragOffset = 0 }
+                else if model.phase == .shown { model.postponeCard() }
+                else { model.dismissCard(up: d < 0) }
+            }
+        }
+    }
+
+    /// Card offset a page edge drag may produce in the current phase.
+    private func pageOffset(_ dy: Double) -> CGFloat {
+        switch model.phase {
+        case .shown: return max(0, CGFloat(dy))     // locked: only back to the video
+        case .completed: return CGFloat(dy)
+        default: return 0
+        }
     }
 
     private var debugBadge: some View {

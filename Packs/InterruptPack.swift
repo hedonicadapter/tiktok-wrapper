@@ -18,6 +18,7 @@ struct PackManifest: Codable {
     let unlock: UnlockRule?         // default per kind
     let hideSelectors: [String]?    // optional extra CSS hide list for `web` kind
     let masteryStreak: Int?         // mastery: right answers in a row that retire an item (default 3)
+    let bridge: Bool?               // web: page owns swipes and talks to the app (see README)
 
     var itemsFile: String { items ?? "items.json" }
     var strategyName: StrategyName { strategy ?? .sequential }
@@ -27,6 +28,14 @@ struct PackManifest: Codable {
         case .quiz, .flashcard: return .correct
         case .prompt, .read, .timer, .web: return .done
         }
+    }
+
+    var usesBridge: Bool { bridge == true && kind == .web }
+
+    /// Manifest combinations that decode but could never unlock.
+    var problem: String? {
+        if unlockRule == .page && !usesBridge { return "unlock \"page\" needs kind web and \"bridge\": true" }
+        return nil
     }
 }
 
@@ -98,8 +107,16 @@ struct PackItem: Codable {
             guard let seconds, seconds > 0 else { throw PackError.invalidItem("timer needs seconds > 0") }
             return .timer(label: label ?? "Take a break", seconds: seconds)
         case .web:
-            guard let url, let u = URL(string: url), u.scheme != nil else { throw PackError.invalidItem("web needs valid url") }
-            return .web(url: u, unlockAfterSeconds: max(0, unlockAfterSeconds ?? 60))
+            guard let url, !url.isEmpty else { throw PackError.invalidItem("web needs url") }
+            if let u = URL(string: url), u.scheme != nil {
+                return .web(url: u, unlockAfterSeconds: max(0, unlockAfterSeconds ?? 60))
+            }
+            // No scheme: page shipped inside the pack folder, e.g. "index.html".
+            let file = packDir.appendingPathComponent(url)
+            guard FileManager.default.fileExists(atPath: file.path) else {
+                throw PackError.invalidItem("web url '\(url)' is neither a URL nor a file in the pack")
+            }
+            return .web(url: file, unlockAfterSeconds: max(0, unlockAfterSeconds ?? 60))
         }
     }
 }
@@ -172,6 +189,7 @@ final class LoadedPack: InterruptPack {
     let unlock: UnlockRule
     let directory: URL
     let hideSelectors: [String]
+    let bridge: Bool
     private let items: [(id: String, interrupt: Interrupt)]
     private let strategy: ItemStrategy
 
@@ -185,6 +203,7 @@ final class LoadedPack: InterruptPack {
         self.unlock = manifest.unlockRule
         self.directory = directory
         self.hideSelectors = manifest.hideSelectors ?? []
+        self.bridge = manifest.usesBridge
         self.items = items
         self.strategy = makeStrategy(manifest.strategyName, masteryStreak: manifest.masteryStreak ?? 3)
     }

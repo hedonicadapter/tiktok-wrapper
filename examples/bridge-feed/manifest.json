@@ -1,0 +1,7 @@
+{
+  "id": "bridge-feed",
+  "title": "Bridge feed demo",
+  "kind": "web",
+  "bridge": true,
+  "unlock": "page"
+}

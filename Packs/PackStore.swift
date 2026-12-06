@@ -101,6 +101,7 @@ final class PackStore: ObservableObject {
         let manifest: PackManifest
         do { manifest = try JSONDecoder().decode(PackManifest.self, from: mdata) }
         catch { return .failure(.badManifest(name, String(describing: error))) }
+        if let problem = manifest.problem { return .failure(.badManifest(name, problem)) }
 
         let itemsURL = packDir.appendingPathComponent(manifest.itemsFile)
         guard let idata = try? Data(contentsOf: itemsURL) else { return .failure(.missingItems(name, manifest.itemsFile)) }

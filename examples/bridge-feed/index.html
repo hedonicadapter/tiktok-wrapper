@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Bridge feed demo</title>
+<!--
+  Reference page for a bridged `web` card (manifest "bridge": true).
+  The page owns vertical swipes between its own items. Past the first or last item it hands
+  the drag to ScrollGate, which moves the whole card:
+    - swipe down on the first item  -> back to the TikTok video (postpones an unanswered card)
+    - swipe up on the last item     -> next TikTok video (only once the card is unlocked)
+  API (injected by the app; stubbed below for testing in a desktop browser):
+    ScrollGate.state(index, count)      after every item change
+    ScrollGate.edgeDrag(dy)             finger past an edge, dy in CSS px, + = down
+    ScrollGate.edgeRelease(dy, vy)      finger up, vy in px/s
+    ScrollGate.complete(result?)        unlock the card ("done" | "correct" | "wrong")
+    ScrollGate.unlocked                 mirrors the card; window "scrollgate" event on change
+-->
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #f2f2f2;
+               font: 17px/1.45 -apple-system, system-ui, sans-serif; }
+  #track { position: fixed; inset: 0; touch-action: none; will-change: transform; }
+  .slide { position: absolute; left: 0; right: 0; height: 100vh; height: 100dvh; box-sizing: border-box;
+           display: flex; flex-direction: column; justify-content: center; gap: 14px;
+           padding: calc(env(safe-area-inset-top) + 24px) 28px calc(env(safe-area-inset-bottom) + 24px); }
+  .slide:nth-child(4n+1) { background: linear-gradient(160deg, #1b2a49, #0b0f1a); }
+  .slide:nth-child(4n+2) { background: linear-gradient(160deg, #3a1d3f, #120a14); }
+  .slide:nth-child(4n+3) { background: linear-gradient(160deg, #173b34, #08140f); }
+  .slide:nth-child(4n+4) { background: linear-gradient(160deg, #3d2a12, #140d05); }
+  h1 { font-size: 28px; margin: 0; }
+  .count { position: absolute; top: calc(env(safe-area-inset-top) + 56px); left: 28px; opacity: .55; font-size: 13px; }
+  .hint { opacity: .6; font-size: 14px; }
+  button { font: inherit; padding: 14px 16px; border-radius: 12px; border: 1px solid #ffffff30;
+           background: #ffffff14; color: inherit; text-align: left; }
+  button.right { background: #1f7a4a; border-color: #2ea765; }
+  button.wrong { background: #7a1f2a; border-color: #a72e3e; }
+</style>
+</head>
+<body>
+<div id="track">
+  <section class="slide"><h1>Spaced repetition</h1>
+    <p>Reviewing something just before you'd forget it makes it stick far longer than cramming.</p>
+    <p class="hint">Swipe up for more. Swipe down to go back to TikTok.</p></section>
+  <section class="slide"><h1>The forgetting curve</h1>
+    <p>Without review, most new material fades within a day or two. Each well-timed review flattens the curve.</p></section>
+  <section class="slide"><h1>Active recall</h1>
+    <p>Pulling an answer out of memory strengthens it more than rereading the same text.</p></section>
+  <section class="slide"><h1>Check</h1>
+    <p>Which is the stronger way to learn?</p>
+    <button data-right="false">Rereading notes several times</button>
+    <button data-right="true">Testing yourself at growing intervals</button>
+    <p class="hint" id="status">Answer to unlock.</p></section>
+</div>
+<script>
+(function () {
+  // Outside the app (desktop browser testing): log instead of messaging.
+  var SG = window.ScrollGate || (window.ScrollGate = {
+    unlocked: false,
+    state: function (i, n) { console.log('state', i, n); },
+    edgeDrag: function (dy) { console.log('edgeDrag', dy); },
+    edgeRelease: function (dy, vy) { console.log('edgeRelease', dy, vy); },
+    complete: function (r) { console.log('complete', r); this.unlocked = true;
+      window.dispatchEvent(new CustomEvent('scrollgate', { detail: { unlocked: true } })); }
+  });
+
+  var track = document.getElementById('track');
+  var slides = Array.prototype.slice.call(track.children);
+  var last = slides.length - 1;
+  var index = 0;
+
+  slides.forEach(function (s, i) {
+    var c = document.createElement('div');
+    c.className = 'count';
+    c.textContent = (i + 1) + ' / ' + slides.length;
+    s.appendChild(c);
+  });
+
+  function h() { return window.innerHeight; }
+  function layout(dy, animate) {
+    track.style.transition = animate ? 'transform .35s cubic-bezier(.2,.8,.2,1)' : 'none';
+    slides.forEach(function (s, i) { s.style.top = (i * h()) + 'px'; });
+    track.style.transform = 'translate3d(0,' + (-index * h() + (dy || 0)) + 'px,0)';
+  }
+  function report() { SG.state(index, slides.length); }
+
+  // Gesture. Mode is fixed once the finger has moved: 'page' moves our items,
+  // 'top'/'bottom' hand the drag to the app.
+  var g = null;
+  function velocity() {
+    var s = g.samples, a = s[0], b = s[s.length - 1];
+    for (var i = s.length - 1; i >= 0; i--) { if (b.t - s[i].t > 100) { a = s[i]; break; } }
+    var dt = (b.t - a.t) / 1000;
+    return dt > 0 ? (b.y - a.y) / dt : 0;
+  }
+
+  track.addEventListener('pointerdown', function (e) {
+    if (!e.isPrimary) return;
+    g = { id: e.pointerId, y0: e.clientY, x0: e.clientX, mode: null, dy: 0, samples: [{ y: e.clientY, t: e.timeStamp }] };
+  });
+
+  track.addEventListener('pointermove', function (e) {
+    if (!g || e.pointerId !== g.id) return;
+    var dy = e.clientY - g.y0, dx = e.clientX - g.x0;
+    g.samples.push({ y: e.clientY, t: e.timeStamp });
+    if (g.samples.length > 20) g.samples.shift();
+    if (!g.mode) {
+      if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
+      if (dy > 0 && index === 0) g.mode = 'top';
+      else if (dy < 0 && index === last && SG.unlocked) g.mode = 'bottom';
+      else g.mode = 'page';
+      track.setPointerCapture(e.pointerId);   // only now, so plain taps still click buttons
+    }
+    e.preventDefault();
+    g.dy = dy;
+    if (g.mode === 'top') SG.edgeDrag(Math.max(0, dy));
+    else if (g.mode === 'bottom') SG.edgeDrag(Math.min(0, dy));
+    else {
+      var past = (index === 0 && dy > 0) || (index === last && dy < 0);
+      layout(past ? dy * 0.3 : dy, false);   // rubber band at a locked edge
+    }
+  });
+
+  function end(e) {
+    if (!g || e.pointerId !== g.id) return;
+    var mode = g.mode, dy = g.dy, vy = velocity();
+    g = null;
+    if (mode === 'top') return SG.edgeRelease(Math.max(0, dy), vy);
+    if (mode === 'bottom') return SG.edgeRelease(Math.min(0, dy), vy);
+    if (mode !== 'page') return;
+    var before = index;
+    if ((dy < -h() * 0.2 || vy < -500) && index < last) index++;
+    else if ((dy > h() * 0.2 || vy > 500) && index > 0) index--;
+    layout(0, true);
+    if (index !== before) report();
+  }
+  track.addEventListener('pointerup', end);
+  track.addEventListener('pointercancel', end);
+
+  // The check on the last slide unlocks the card.
+  var status = document.getElementById('status');
+  slides[last].querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (SG.unlocked) return;
+      if (b.dataset.right === 'true') {
+        b.className = 'right';
+        SG.complete('correct');
+      } else {
+        b.className = 'wrong';
+        status.textContent = 'Not quite. Try the other one.';
+      }
+    });
+  });
+  window.addEventListener('scrollgate', function (e) {
+    if (e.detail.unlocked) status.textContent = 'Unlocked. Swipe up to continue.';
+  });
+
+  window.addEventListener('resize', function () { layout(0, false); });
+  layout(0, false);
+  report();
+})();
+</script>
+</body>
+</html>

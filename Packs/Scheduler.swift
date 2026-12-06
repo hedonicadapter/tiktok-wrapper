@@ -107,7 +107,7 @@ final class Scheduler: ObservableObject {
         if config.hardMode, pack.kind == .quiz || pack.kind == .flashcard { unlock = .correct }
         return ScheduledInterrupt(packId: pack.id, packTitle: pack.title, itemId: picked.itemId,
                                   interrupt: picked.interrupt, unlock: unlock, hardMode: config.hardMode,
-                                  hideSelectors: pack.hideSelectors)
+                                  hideSelectors: pack.hideSelectors, pageBridge: pack.bridge)
     }
 
     func record(_ scheduled: ScheduledInterrupt, result: InterruptResult) {

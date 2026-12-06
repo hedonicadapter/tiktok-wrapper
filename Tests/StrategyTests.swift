@@ -102,6 +102,47 @@ final class SchedulerTests: XCTestCase {
     }
 }
 
+final class PageBridgeTests: XCTestCase {
+    func testParsesPageMessages() {
+        XCTAssertEqual(PageBridge.parse(type: "state", body: ["index": 2, "count": 5]),
+                       .event(.state(index: 2, count: 5)))
+        XCTAssertEqual(PageBridge.parse(type: "edgeDrag", body: ["dy": -42.5]), .event(.edgeDrag(dy: -42.5)))
+        XCTAssertEqual(PageBridge.parse(type: "edgeRelease", body: ["dy": 120, "vy": 950]),
+                       .event(.edgeRelease(dy: 120, vy: 950)))
+        XCTAssertEqual(PageBridge.parse(type: "edgeRelease", body: ["dy": 10]), .event(.edgeRelease(dy: 10, vy: 0)))
+        XCTAssertEqual(PageBridge.parse(type: "complete", body: [:]), .complete(.done))
+        XCTAssertEqual(PageBridge.parse(type: "complete", body: ["result": "wrong"]), .complete(.wrong))
+        XCTAssertEqual(PageBridge.parse(type: "complete", body: ["result": "skipped"]), .complete(.done))
+    }
+
+    func testRejectsMalformedMessages() {
+        XCTAssertNil(PageBridge.parse(type: "state", body: ["index": 1]))
+        XCTAssertNil(PageBridge.parse(type: "edgeDrag", body: ["dy": "far"]))
+        XCTAssertNil(PageBridge.parse(type: "edgeDrag", body: ["dy": Double.nan]))
+        XCTAssertNil(PageBridge.parse(type: "navigate", body: ["url": "x"]))
+    }
+
+    func testPageUnlockNeedsBridgedWeb() throws {
+        func manifest(_ json: String) throws -> PackManifest {
+            try JSONDecoder().decode(PackManifest.self, from: json.data(using: .utf8)!)
+        }
+        XCTAssertNil(try manifest(#"{"id":"w","title":"W","kind":"web","bridge":true,"unlock":"page"}"#).problem)
+        XCTAssertNotNil(try manifest(#"{"id":"w","title":"W","kind":"web","unlock":"page"}"#).problem)
+        XCTAssertNotNil(try manifest(#"{"id":"q","title":"Q","kind":"quiz","bridge":true,"unlock":"page"}"#).problem)
+        XCTAssertFalse(try manifest(#"{"id":"q","title":"Q","kind":"quiz","bridge":true}"#).usesBridge)
+    }
+
+    func testPendingCardFromOlderBuildDecodes() throws {
+        // Saved before pageBridge existed.
+        let s = ScheduledInterrupt(packId: "p", packTitle: "P", itemId: "i",
+                                   interrupt: .timer(label: "t", seconds: 5), unlock: .done, hardMode: false)
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
+        obj.removeValue(forKey: "pageBridge")
+        let back = try JSONDecoder().decode(ScheduledInterrupt.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertFalse(back.bridged)
+    }
+}
+
 final class PackStoreTests: XCTestCase {
     /// Repo's Resources/starter-packs, located relative to this file so it works in SwiftPM and Xcode.
     private var starterPacks: URL {
@@ -143,6 +184,26 @@ final class PackStoreTests: XCTestCase {
         store.reload()
         XCTAssertEqual(store.packs.count, 3)
         XCTAssertTrue(store.errors.contains { $0.contains("bad") })
+    }
+
+    func testBridgedWebPackWithLocalPage() throws {
+        let store = try makeStore()
+        let dir = store.packsDir.appendingPathComponent("feed")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try #"{"id":"feed","title":"Feed","kind":"web","bridge":true,"unlock":"page"}"#
+            .write(to: dir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try #"[{"url":"index.html"},{"url":"missing.html"},{"url":"https://example.com/x"}]"#
+            .write(to: dir.appendingPathComponent("items.json"), atomically: true, encoding: .utf8)
+        try "<p>hi</p>".write(to: dir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        store.reload()
+        let p = try XCTUnwrap(store.pack(id: "feed"))
+        XCTAssertTrue(p.bridge)
+        XCTAssertEqual(p.unlock, .page)
+        XCTAssertEqual(p.itemCount, 2)                                   // missing.html dropped
+        XCTAssertTrue(store.errors.contains { $0.contains("missing.html") })
+        guard case let .web(url, _)? = p.next(progress: PackProgress())?.interrupt else { return XCTFail("not web") }
+        XCTAssertTrue(url.isFileURL)
+        XCTAssertEqual(url.lastPathComponent, "index.html")
     }
 
     func testSchedulerPicksAndRecords() throws {

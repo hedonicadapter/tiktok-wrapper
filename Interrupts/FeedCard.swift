@@ -5,7 +5,9 @@ import SwiftUI
 struct FeedCard: View {
     let card: ScheduledInterrupt
     let phase: CardPhase
+    var pageAtEnd = true                        // bridged web: page on its last item
     let onComplete: (InterruptResult) -> Void
+    var onPage: (PageEvent) -> Void = { _ in }
 
     private var completed: Bool {
         if case .completed = phase { return true }
@@ -38,11 +40,12 @@ struct FeedCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 // After unlock: stays readable (explanation), but touches go to the card's swipe.
-                InterruptOverlay(scheduled: card, onComplete: onComplete)
-                    .allowsHitTesting(!completed)
+                // Bridged pages keep their touches: they own the swipe and hand off at the edges.
+                InterruptOverlay(scheduled: card, unlocked: completed, onComplete: onComplete, onPage: onPage)
+                    .allowsHitTesting(!completed || card.bridged)
             }
 
-            if completed {
+            if completed && (!card.bridged || pageAtEnd) {
                 VStack(spacing: 6) {
                     Image(systemName: "chevron.up")
                         .font(.title3.weight(.semibold))
@@ -53,6 +56,7 @@ struct FeedCard: View {
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: Capsule())
                 .padding(.bottom, 36)
+                .allowsHitTesting(false)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

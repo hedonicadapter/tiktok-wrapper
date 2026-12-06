@@ -55,7 +55,8 @@ Edits take effect when the app returns to foreground (or tap "Reload packs" in D
   "items": "items.json",          // optional, default items.json
   "strategy": "mastery",          // mastery | sequential | random | spaced  (weighted-wrong = mastery)
   "masteryStreak": 3,             // mastery: right answers in a row that retire a question
-  "unlock": "correct"             // correct | any-answer | done
+  "unlock": "correct",            // correct | any-answer | done | page (bridged web only)
+  "bridge": false                 // web only: page owns swipes, see "Bridged web pages"
 }
 ```
 
@@ -68,7 +69,7 @@ Edits take effect when the app returns to foreground (or tap "Reload packs" in D
 | prompt | `{"text", "minChars": 40}` |
 | read | `{"markdown", "minSeconds": 20}` or `{"file": "x.md", "minSeconds": 20}` |
 | timer | `{"label", "seconds": 30}` |
-| web | `{"url", "unlockAfterSeconds": 60}` |
+| web | `{"url", "unlockAfterSeconds": 60}`; `url` without a scheme (e.g. `index.html`) is a page in the pack folder |
 
 A single object instead of an array is accepted (pack of one).
 
@@ -132,6 +133,44 @@ Counted in that pack's own interrupts:
   re-hides the card; you must then self-grade "Knew it".
 - `any-answer` — any pick dismisses (still recorded right/wrong).
 - `done` — prompt reaches minChars / read, timer, web timer reaches zero.
+- `page` — bridged web pack only: the page calls `ScrollGate.complete()`. No timer.
+
+## Bridged web pages
+
+With `"bridge": true` on a `web` pack, the page swipes through its own items and the card
+moves only when the page hands a swipe over at its first or last item. To the user, the page's
+items sit in the TikTok feed like extra videos.
+
+- Swipe down on the page's first item → back to the TikTok video. An unanswered card is
+  postponed, as with any card.
+- Swipe up on the last item → next TikTok video, once the card is unlocked.
+- The card is edge to edge: no title bar. Skip (not in hard mode) floats top-left after 30 s.
+- The page's own touches keep working after unlock. The app's "Swipe to continue" pill shows
+  once the page reports it's on its last item.
+
+The app injects `window.ScrollGate` before the page's scripts run:
+
+| call | when |
+|---|---|
+| `ScrollGate.state(index, count)` | after load and every item change |
+| `ScrollGate.edgeDrag(dy)` | while the finger is past an edge; CSS px, positive = down |
+| `ScrollGate.edgeRelease(dy, vy)` | finger lifted; `vy` in px/s |
+| `ScrollGate.complete(result?)` | unlock the card (`unlock: "page"`); result `done` (default), `correct` or `wrong` |
+| `ScrollGate.unlocked` | true once the card is unlocked; a `scrollgate` event fires on `window` when it changes |
+
+The card follows `edgeDrag` and leaves after a pull of 20% of the screen or a flick over 900 px/s.
+Up-drags are ignored until the card is unlocked, so the page should rubber-band its last item
+instead of calling `edgeDrag` while `ScrollGate.unlocked` is false. Use a
+`width=device-width` viewport so CSS px equal points.
+
+Only the item URL's origin, in the main frame, can send messages. Links to other sites still
+open but can't move or unlock the card. Pages can be hosted anywhere (`"url": "https://…"`)
+or shipped in the pack folder (`"url": "index.html"`, assets next to it).
+
+`examples/bridge-feed/` is a working pack: four slides, the last one a question that unlocks
+the card. Copy the folder into Files → ScrollGate → packs. Its `index.html` is the reference
+for the gesture hand-off, and it also runs in a desktop browser (messages go to the console).
+A page with `"bridge": true` that never calls `edgeRelease` leaves the card stuck after unlock.
 
 Pending interrupts are persisted: killing and relaunching the app brings the same interrupt back.
 

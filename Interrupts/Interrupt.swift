@@ -34,6 +34,7 @@ enum UnlockRule: String, Codable {
     case correct = "correct"        // quiz: must answer right; flashcard: must self-grade "knew it"
     case anyAnswer = "any-answer"   // quiz/flashcard: any answer dismisses
     case done = "done"              // prompt/read/timer/web: completion condition met
+    case page = "page"              // bridged web: page posts `complete`
 }
 
 /// One scheduled interrupt: which pack and item it came from, what to show, how it unlocks.
@@ -47,9 +48,13 @@ struct ScheduledInterrupt: Codable, Identifiable, Equatable {
     let unlock: UnlockRule
     let hardMode: Bool
     let hideSelectors: [String]     // applied inside `web` kind only
+    let pageBridge: Bool?           // web: page owns swipes, talks to app (optional: older pending cards decode)
+
+    /// Web card whose page drives its own swipes and hands off at its edges.
+    var bridged: Bool { pageBridge == true && interrupt.kind == .web }
 
     init(packId: String, packTitle: String, itemId: String, interrupt: Interrupt, unlock: UnlockRule,
-         hardMode: Bool, hideSelectors: [String] = []) {
+         hardMode: Bool, hideSelectors: [String] = [], pageBridge: Bool = false) {
         self.id = UUID()
         self.packId = packId
         self.packTitle = packTitle
@@ -58,5 +63,14 @@ struct ScheduledInterrupt: Codable, Identifiable, Equatable {
         self.unlock = unlock
         self.hardMode = hardMode
         self.hideSelectors = hideSelectors
+        self.pageBridge = pageBridge
     }
+}
+
+/// Bridged web page → app. Drags are in CSS px (= points with a device-width viewport);
+/// positive dy is downward.
+enum PageEvent: Equatable {
+    case state(index: Int, count: Int)      // page's current item, for the "swipe to continue" hint
+    case edgeDrag(dy: Double)               // finger past first/last item: card follows
+    case edgeRelease(dy: Double, vy: Double) // finger up; vy in px/s
 }
