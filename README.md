@@ -113,6 +113,10 @@ swiping down goes to earlier videos. Answering
 right, or a timer/read/web countdown ending, completes the card in place; there is no Continue
 button. The write-a-sentence prompt keeps its Done button.
 
+The count works like a position in the feed. Swiping back from video N lowers it (5/5 → 4/5)
+and the card waits at its spot; swiping forward to video N again brings it back to 5/5, and the
+next swipe brings the card in. Only videos you haven't seen before add to the count.
+
 If the app is killed with a card pending, it comes back on relaunch already on screen.
 
 ## Mastery (default for quiz and flashcard packs)

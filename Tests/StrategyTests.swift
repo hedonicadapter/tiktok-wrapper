@@ -51,11 +51,11 @@ final class SwipeCounterTests: XCTestCase {
         return d
     }
 
-    func testCountsUniqueOnly() {
+    func testCountsNewVideosOnly() {
         let c = SwipeCounter(defaults: freshDefaults())
-        XCTAssertTrue(c.register("v1"))
-        XCTAssertFalse(c.register("v1"))
-        XCTAssertTrue(c.register("v2"))
+        XCTAssertTrue(c.visit("v1"))
+        XCTAssertFalse(c.visit("v1"))
+        XCTAssertTrue(c.visit("v2"))
         XCTAssertEqual(c.count, 2)
         XCTAssertTrue(c.shouldFire(interval: 2))
         c.reset()
@@ -63,10 +63,56 @@ final class SwipeCounterTests: XCTestCase {
         XCTAssertEqual(c.total, 2)
     }
 
+    func testCountFollowsPositionBackAndForward() {
+        let c = SwipeCounter(defaults: freshDefaults())
+        ["a", "b", "c", "d", "e"].forEach { c.visit($0) }
+        XCTAssertEqual(c.count, 5)
+        XCTAssertFalse(c.visit("d"))        // back one
+        XCTAssertEqual(c.count, 4)
+        XCTAssertFalse(c.shouldFire(interval: 5))
+        c.visit("e")                         // forward again: same spot, not a new video
+        XCTAssertEqual(c.count, 5)
+        XCTAssertEqual(c.total, 5)
+        XCTAssertTrue(c.visit("f"))
+        XCTAssertEqual(c.count, 6)
+    }
+
+    func testVideosBeforeResetDontMoveCount() {
+        let c = SwipeCounter(defaults: freshDefaults())
+        ["a", "b"].forEach { c.visit($0) }
+        c.reset()
+        c.visit("c")
+        XCTAssertFalse(c.visit("b"))        // scrolled back past the run
+        XCTAssertEqual(c.count, 1)
+    }
+
+    func testNewVideoAfterGoingBackReplacesRest() {
+        let c = SwipeCounter(defaults: freshDefaults())
+        ["a", "b", "c"].forEach { c.visit($0) }
+        c.visit("a")
+        XCTAssertTrue(c.visit("x"))          // feed changed under us
+        XCTAssertEqual(c.count, 2)
+        XCTAssertFalse(c.visit("c"))         // dropped from the run, still seen
+        XCTAssertEqual(c.count, 2)
+    }
+
     func testPersists() {
         let d = freshDefaults()
-        SwipeCounter(defaults: d).register("x")
-        XCTAssertEqual(SwipeCounter(defaults: d).count, 1)
+        let c = SwipeCounter(defaults: d)
+        ["x", "y"].forEach { c.visit($0) }
+        let again = SwipeCounter(defaults: d)
+        XCTAssertEqual(again.count, 2)
+        again.visit("x")
+        XCTAssertEqual(again.count, 1)
+    }
+
+    func testOldCountWithoutTrailIsKept() {
+        let d = freshDefaults()
+        d.set(3, forKey: "tq.swipe.count")
+        let c = SwipeCounter(defaults: d)
+        XCTAssertEqual(c.count, 3)
+        c.visit("new")
+        XCTAssertEqual(c.count, 4)
     }
 }
 

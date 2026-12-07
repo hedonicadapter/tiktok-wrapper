@@ -115,20 +115,42 @@ final class AppModel: ObservableObject {
         #if DEBUG
         print("[tq] video \(id)")
         #endif
-        // Videos that pass while a card is armed/up don't count (and the gate stops the feed moving).
-        guard phase == .hidden else { return }
-        guard counter.register(id) else { return }
-        guard counter.shouldFire(interval: scheduler.config.interval) else { return }
+        let interval = scheduler.config.interval
+        switch phase {
+        case .hidden:
+            let isNew = counter.visit(id)
+            // A card already waits at this spot (the user went back before reaching it): put it back.
+            if let waiting = card {
+                if counter.shouldFire(interval: interval) { arm(waiting) }
+                return
+            }
+            guard isNew, counter.shouldFire(interval: interval) else { return }
+            if scheduler.isQuiet() {
+                counter.reset()
+                return
+            }
+            guard let next = scheduler.nextInterrupt() else {
+                counter.reset()     // no usable packs: never block the feed
+                return
+            }
+            arm(next)
+        case .armed:
+            // Back to an earlier video: the card stays queued at its spot in the feed and comes
+            // back when the feed reaches it again, like the next video would.
+            counter.visit(id)
+            if !counter.shouldFire(interval: interval) { disarm() }
+        default:
+            return      // card up: the gate stops the feed, nothing counts
+        }
+    }
 
-        if scheduler.isQuiet() {
-            counter.reset()
-            return
-        }
-        guard let next = scheduler.nextInterrupt() else {
-            counter.reset()     // no usable packs: never block the feed
-            return
-        }
-        arm(next)
+    /// Went back from the video before the card. Card kept (and persisted), not shown.
+    private func disarm() {
+        guard phase == .armed else { return }
+        dragOffset = 0
+        phase = .hidden
+        applyScrollLock()
+        note("card waits: went back to \(counter.count)/\(scheduler.config.interval)")
     }
 
     /// Count reached N. Card waits just below the screen; the next swipe drags it in.

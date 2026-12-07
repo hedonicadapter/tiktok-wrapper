@@ -1,5 +1,5 @@
 // feed-observer.js — injected into tiktok.com at document end, main frame only.
-// Reports each video that becomes >=60% visible to Swift via webkit.messageHandlers.tq.
+// Reports the video on screen (>=60% visible) to Swift via webkit.messageHandlers.tq, each time it changes.
 // Never touches TikTok's own code; only observes DOM + injects hide CSS.
 (function () {
   if (window.__tq) return; // already installed (SPA navigation re-runs scripts)
@@ -278,17 +278,20 @@
   }
 
   // --- visibility tracking --------------------------------------------------
+  // Reports every change of the video on screen, back and forward: Swift counts by position.
   var seen = new Set();
+  var lastPosted = null;
   var pendingId = null;
   var debounceTimer = null;
 
   function reportVisible(video) {
     var id = idFor(video);
-    if (seen.has(id)) return;
+    if (id === lastPosted && !pendingId) return;
     pendingId = id;
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(function () {
-      if (pendingId && !seen.has(pendingId)) {
+      if (pendingId && pendingId !== lastPosted) {
+        lastPosted = pendingId;
         seen.add(pendingId);
         if (seen.size > 2000) seen.clear(); // bound memory on long sessions
         post({ type: 'video', id: pendingId });
